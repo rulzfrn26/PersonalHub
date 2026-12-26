@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Management</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- SKRIN LOG MASUK -->
+  <section id="login-screen" class="login-wrap">
+    <div class="login-card">
+      <img src="PersonalHub-logo.jpg" alt="Personal Hub Logo" class="logo-img" />
+      <h1>Admin Management</h1>
+      <p id="auth-subtitle" class="subtitle">MAZ SDN BHD</p>
+
+      <form id="auth-form">
+        <div class="input-group">
+          <label for="owner-email">Owner Email</label>
+          <input
+            id="owner-email"
+            type="email"
+            placeholder="owner@email.com"
+            autocomplete="username"
+            required
+          />
+        </div>
+
+        <div class="input-group">
+          <label for="password-input">Password</label>
+          <div class="password-box">
+            <input
+              id="password-input"
+              type="password"
+              placeholder="Enter your password"
+              minlength="4"
+              required
+            />
+            <button
+              id="toggle-password-btn"
+              type="button"
+              class="toggle-pass-btn"
+              aria-label="Show/Hide Password"
+              aria-pressed="false"
+            >
+              Show
+            </button>
+          </div>
+        </div>
+
+        <div id="confirm-password-group" class="input-group" hidden>
+          <label for="confirm-password-input">Confirm Password</label>
+          <input
+            id="confirm-password-input"
+            type="password"
+            placeholder="Re-enter your password"
+            minlength="4"
+          />
+        </div>
+
+        <button id="auth-btn" type="submit" class="btn-primary">Login</button>
+        <p id="auth-error" class="error-msg" hidden></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- HALAMAN UTAMA -->
+  <main id="dashboard-screen" class="dash-shell" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <button
+          id="profile-trigger-btn"
+          type="button"
+          class="brand-row brand-btn"
+          title="Buka Student Information"
+        >
+          <img id="sidebar-avatar" src="PersonalHub-logo.jpg" alt="User Profile Photo" class="mini-logo" />
+          <div class="brand-stack">
+            <strong id="sidebar-name">Amirul Zafran</strong>
+            <span id="sidebar-matric">26270286</span>
+          </div>
+        </button>
+        <button id="toggle-sidebar-btn" type="button" class="icon-btn">Hide</button>
+      </div>
+
+      <nav class="nav-menu" aria-label="Menu Utama">
+        <div class="nav-group">
+          <div class="nav-row-with-toggle">
+            <button type="button" class="nav-btn is-active" data-tab="student">Student</button>
+            <button
+              id="student-collapse-btn"
+              type="button"
+              class="chevron-btn"
+              aria-label="View/Unview Student"
+              title="View/Unview"
+            >
+              &#9656;
+            </button>
+          </div>
+
+          <div id="student-tree-wrap" hidden>
+            <div id="student-tree" class="tree-box"></div>
+            <button id="add-sem-btn" type="button" class="tree-add-btn">+ Add Semester</button>
+          </div>
+        </div>
+
+        <button type="button" class="nav-btn" data-tab="finance">Finance</button>
+        <button type="button" class="nav-btn" data-tab="accounts">Accounts &amp; Passwords</button>
+      </nav>
+
+      <div class="backup-actions">
+        <button id="export-backup-btn" type="button" class="btn-outline btn-sm">Export JSON</button>
+        <button id="import-backup-btn" type="button" class="btn-outline btn-sm">Import JSON</button>
+        <input id="import-backup-input" type="file" accept=".json,application/json" hidden />
+      </div>
+
+      <button id="logout-btn" type="button" class="btn-logout">Log Out</button>
+    </aside>
+
+    <section class="content-area">
+      <div class="topbar">
+        <button
+          id="reopen-sidebar-btn"
+          type="button"
+          class="menu-toggle-btn"
+          aria-label="Show Sidebar"
+          title="Show Sidebar"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M4 6.5h16M4 12h16M4 17.5h16"
+              stroke="currentColor"
+              stroke-width="2.6"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+
+      <!-- TAB STUDENT -->
+      <div id="tab-student" class="tab-panel">
+        <!-- PAPARAN LALAI SELEPAS LOG IN: STUDENT INFORMATION -->
+        <div id="student-info-view">
+          <header class="panel-head">
+            <div>
+              <h2>Student Information</h2>
+            </div>
+            <div class="head-actions">
+              <button id="edit-info-btn" type="button" class="btn-primary btn-fit">
+                Edit
+              </button>
+            </div>
+          </header>
+
+          <section class="info-sheet">
+            <div class="id-card-panel">
+              <div id="id-card-preview" class="id-card-box">
+                <img id="id-card-img" alt="Student ID / Matrik Card" hidden />
+                <div id="id-card-placeholder" class="id-card-placeholder">
+                  <strong>GAMBAR</strong>
+                  <span>STUDENT ID / MATRIK CARD</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="info-fields">
+              <div class="info-row"><span>FULL NAME</span><strong id="info-name">-</strong></div>
+              <div class="info-row"><span>MATRIC NUMBER</span><strong id="info-matric">-</strong></div>
+              <div class="info-row"><span>IC NUMBER</span><strong id="info-ic">-</strong></div>
+              <div class="info-row"><span>EMAIL</span><strong id="info-email">-</strong></div>
+              <div class="info-row"><span>HOME ADDRESS</span><strong id="info-address">-</strong></div>
+              <div class="info-row"><span>PROGRAM</span><strong id="info-program">-</strong></div>
+              <div class="info-row"><span>INTAKE</span><strong id="info-intake">-</strong></div>
+              <div class="info-row"><span>DESCENDANTS</span><strong id="info-descendants">-</strong></div>
+              <div class="info-row"><span>CITIZENSHIP LEVEL</span><strong id="info-citizenship">-</strong></div>
+            </div>
+          </section>
+
+          <form id="student-info-form" class="panel-card form-grid" hidden>
+            <div class="form-top-row">
+              <strong>Kemaskini Student Information</strong>
+              <button id="cancel-info-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+            </div>
+
+            <div class="file-row">
+              <label for="profile-photo-input" class="file-label">Profile Photo (pilihan)</label>
+              <input id="profile-photo-input" type="file" accept="image/*" />
+              <div class="card-form-actions">
+                <button id="remove-profile-photo-btn" type="button" class="btn-danger btn-sm">
+                  Buang Gambar Profil
+                </button>
+              </div>
+            </div>
+
+            <div class="file-row">
+              <label for="id-card-input" class="file-label">Upload Matrik Card (pilihan)</label>
+              <input id="id-card-input" type="file" accept="image/*" />
+              <div class="card-size-grid">
+                <label class="size-field">
+                  <span>Lebar Kad (px)</span>
+                  <input id="card-width-input" type="number" min="140" max="460" step="10" value="230" />
+                </label>
+                <label class="size-field">
+                  <span>Tinggi Kad (px)</span>
+                  <input id="card-height-input" type="number" min="180" max="620" step="10" value="340" />
+                </label>
+                <label class="size-field">
+                  <span>Paparan Gambar</span>
+                  <select id="card-fit-select">
+                    <option value="contain">Muat Penuh (Contain)</option>
+                    <option value="cover">Penuhi Bingkai (Cover)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="card-form-actions">
+                <button id="remove-card-btn" type="button" class="btn-danger btn-sm">Buang Gambar Kad</button>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <input id="input-name" type="text" placeholder="Full Name" />
+              <input id="input-matric" type="text" placeholder="Matric Number" />
+            </div>
+            <div class="two-col">
+              <input id="input-ic" type="text" placeholder="IC Number" />
+              <input id="input-email" type="email" placeholder="Email" />
+            </div>
+            <input id="input-address" type="text" placeholder="Home Address" />
+            <div class="two-col">
+              <input id="input-program" type="text" placeholder="Program (e.g., Diploma in Information Technology)" />
+              <input id="input-intake" type="text" placeholder="Intake (e.g., 2026)" />
+            </div>
+            <div class="two-col">
+              <input id="input-descendants" type="text" placeholder="Descendants" />
+              <input id="input-citizenship" type="text" placeholder="Citizenship Level" />
+            </div>
+            <button type="submit" class="btn-primary">Save Information</button>
+          </form>
+        </div>
+
+        <!-- PAPARAN FOLDER SUBJECT & REKOD -->
+        <div id="student-folders-view" hidden>
+          <header class="panel-head">
+            <div>
+              <h2>Student</h2>
+              <p class="muted">DIPLOMA IN INFORMATION TECHNOLOGY (DIT)</p>
+            </div>
+            <div class="head-actions">
+              <div class="crumb-pill" id="active-path-label">Sem 1 &rsaquo; Note</div>
+            </div>
+          </header>
+
+          <!-- MOD 1: PAPARAN SENARAI SUBJECT -->
+          <div id="subject-overview-view">
+            <form id="subject-form" class="subject-bar">
+              <input
+                id="subject-name-input"
+                type="text"
+                placeholder="Subject Name"
+                required
+              />
+              <button type="submit" class="btn-primary btn-fit">+ Add Subject</button>
+            </form>
+
+            <section class="sketch-frame" aria-label="Senarai Subject">
+              <div class="sketch-frame-head">
+                <span id="subject-frame-title">Sem 1 &mdash; Note</span>
+                <span id="subject-frame-count" class="muted">0 Subject</span>
+              </div>
+              <div id="subject-list-grid" class="sketch-list"></div>
+            </section>
+          </div>
+
+          <!-- MOD 2: PAPARAN DALAM SUBJECT -->
+          <div id="subject-detail-view" hidden>
+            <div class="detail-toolbar">
+              <button id="back-to-subjects-btn" type="button" class="btn-outline btn-fit">
+                &larr; Back To All Subject
+              </button>
+              <button id="toggle-item-form-btn" type="button" class="btn-primary btn-fit">
+                + Add Record
+              </button>
+            </div>
+
+            <form id="item-form" class="panel-card form-grid" hidden>
+              <div class="form-top-row">
+                <strong id="item-form-title">Add New Record</strong>
+                <button id="cancel-edit-btn" type="button" class="btn-outline btn-sm">Close</button>
+              </div>
+
+              <div class="two-col">
+                <input id="item-title" type="text" placeholder="Title" required />
+                <input id="item-date" type="date" required aria-label="Date" />
+              </div>
+
+              <textarea
+                id="item-body"
+                rows="3"
+                placeholder="Note, reference, or assignment instruction..."
+                required
+              ></textarea>
+
+              <div class="file-row">
+                <label for="item-file" class="file-label">Upload File (optional)</label>
+                <input id="item-file" type="file" />
+                <p id="current-file-note" class="muted small-note" hidden></p>
+              </div>
+
+              <button id="item-submit-btn" type="submit" class="btn-primary">Save</button>
+            </form>
+
+            <section class="sketch-frame" aria-label="List Record">
+              <div class="sketch-frame-head">
+                <span id="detail-frame-title">Subject</span>
+                <span id="detail-frame-count" class="muted">0 Record</span>
+              </div>
+              <div id="items-list" class="sketch-list"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB FINANCE -->
+      <div id="tab-finance" class="tab-panel" hidden>
+        <header class="panel-head">
+          <div>
+            <h2>Finance</h2>
+          </div>
+          <div class="head-actions">
+            <button id="toggle-finance-form-btn" type="button" class="btn-primary btn-fit">
+              + Add Transaction
+            </button>
+          </div>
+        </header>
+
+        <section class="finance-summary">
+          <div class="summary-card">
+            <span class="muted">Income</span>
+            <strong id="finance-income">RM 0.00</strong>
+          </div>
+          <div class="summary-card">
+            <span class="muted">Expenses</span>
+            <strong id="finance-expense">RM 0.00</strong>
+          </div>
+          <div class="summary-card">
+            <span class="muted">Balance</span>
+            <strong id="finance-balance">RM 0.00</strong>
+          </div>
+        </section>
+
+        <form id="finance-form" class="panel-card form-grid" hidden>
+          <div class="form-top-row">
+            <strong id="finance-form-title">Add Transaction</strong>
+            <button id="cancel-finance-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+          </div>
+
+          <div class="two-col">
+            <select id="finance-type" aria-label="Type" required>
+              <option value="expense">Expense (Out)</option>
+              <option value="income">Income (In)</option>
+            </select>
+            <input id="finance-amount" type="number" step="0.01" min="0.01" placeholder="Amount (RM)" required />
+          </div>
+
+          <div class="two-col">
+            <input id="finance-category" type="text" placeholder="Category (e.g., PTPTN, Food, Transport)" required />
+            <input id="finance-date" type="date" required aria-label="Date" />
+          </div>
+
+          <input id="finance-note" type="text" placeholder="Note (optional)" />
+          <button id="finance-submit-btn" type="submit" class="btn-primary">Save Transaction</button>
+        </form>
+
+        <section class="sketch-frame" aria-label="Finance Records">
+          <div class="sketch-frame-head">
+            <div class="finance-filters">
+              <button type="button" class="btn-outline btn-sm is-active" data-finance-filter="all">All</button>
+              <button type="button" class="btn-outline btn-sm" data-finance-filter="income">Income</button>
+              <button type="button" class="btn-outline btn-sm" data-finance-filter="expense">Expense</button>
+            </div>
+            <span id="finance-count" class="muted">0 Record</span>
+          </div>
+          <div id="finance-list" class="sketch-list"></div>
+        </section>
+      </div>
+
+      <!-- TAB ACCOUNTS -->
+      <div id="tab-accounts" class="tab-panel" hidden>
+        <header class="panel-head">
+          <div>
+            <h2>Accounts &amp; Passwords</h2>
+            <p class="muted">Simpan akaun, e-mel &amp; kata laluan secara lokal.</p>
+          </div>
+          <div class="head-actions">
+            <button id="toggle-account-form-btn" type="button" class="btn-primary btn-fit">
+              + Add Account
+            </button>
+          </div>
+        </header>
+
+        <form id="account-form" class="panel-card form-grid" hidden>
+          <div class="form-top-row">
+            <strong id="account-form-title">Add Account</strong>
+            <button id="cancel-account-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+          </div>
+
+          <div class="two-col">
+            <input id="account-platform" type="text" placeholder="Platform / Service (e.g., Gmail, GitHub)" required />
+            <input id="account-username" type="text" placeholder="Username / Email" required />
+          </div>
+
+          <div class="two-col">
+            <div class="password-box">
+              <input id="account-password" type="password" placeholder="Password" required />
+              <button id="toggle-account-pass-btn" type="button" class="toggle-pass-btn">Show</button>
+            </div>
+            <input id="account-note" type="text" placeholder="Note / URL (optional)" />
+          </div>
+
+          <button id="account-submit-btn" type="submit" class="btn-primary">Save Account</button>
+        </form>
+
+        <section class="sketch-frame" aria-label="Accounts List">
+          <div class="sketch-frame-head">
+            <input
+              id="account-search-input"
+              type="search"
+              placeholder="Search platform or email..."
+              class="account-search"
+            />
+            <span id="account-count" class="muted">0 Account</span>
+          </div>
+          <div id="account-list" class="sketch-list"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
