@@ -368,7 +368,7 @@ function applyCardStyle(customStyle = null) {
   if (!idCardPreview) return;
   idCardPreview.style.setProperty("--card-w", `${style.width}px`);
   idCardPreview.style.setProperty("--card-h", `${style.height}px`);
-  idCardPreview.style.setProperty("--card-fit", style.fit);
+  idCardPreview.style.setProperty("--card-fit", "contain");
 }
 
 function clearPreviewCardUrl() {
