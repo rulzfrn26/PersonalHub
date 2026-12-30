@@ -10,8 +10,19 @@ const CARD_STYLE_KEY = "hp_id_card_style_v1";
 const FINANCE_KEY = "hp_finance_records_v1";
 const ACCOUNTS_KEY = "hp_accounts_v1";
 
+const LOCKED_ID_CARD_SRC = "MatricCard.jpg";
+const DEFAULT_AVATAR_SRC = "avatar.jpg"; // Tukar ke "PersonalHub-logo.jpg" jika tidak guna fail avatar.jpg
+
 const DB_NAME = "PersonalHubFilesDB";
 const FILE_STORE = "files";
+
+const SUPABASE_URL = "https://jcxrbalmgrlsibaplpcg.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_7Yz9rRAVJqOsYCpk35WRqQ_o4HklICO";
+
+const supabaseClient =
+  window.supabase && typeof window.supabase.createClient === "function"
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+    : null;
 
 const loginScreen = document.getElementById("login-screen");
 const dashboardScreen = document.getElementById("dashboard-screen");
@@ -130,7 +141,6 @@ const accountSearchInput = document.getElementById("account-search-input");
 const accountCountEl = document.getElementById("account-count");
 const accountListEl = document.getElementById("account-list");
 
-let forceSetupMode = false;
 let studentTreeOpen = false;
 let showStudentFolders = false;
 let activeSemId = "sem-1";
@@ -146,6 +156,9 @@ let financeFilter = "all";
 let editingFinanceId = null;
 let editingAccountId = null;
 const revealedAccountIds = new Set();
+
+let isSyncingCloud = false;
+let cloudSyncTimer = null;
 
 const categoryOpenMap = {};
 
@@ -167,12 +180,92 @@ const BACKUP_KEYS = [
   SIDEBAR_KEY,
   STUDENT_TREE_KEY,
   STUDENT_INFO_KEY,
-  ID_CARD_KEY,
   PROFILE_PHOTO_KEY,
   CARD_STYLE_KEY,
   FINANCE_KEY,
   ACCOUNTS_KEY,
 ];
+
+function collectCloudState() {
+  const payload = {};
+  BACKUP_KEYS.forEach((key) => {
+    const val = localStorage.getItem(key);
+    if (val !== null) payload[key] = val;
+  });
+  return payload;
+}
+
+function applyCloudStateToLocal(cloudData) {
+  if (!cloudData || typeof cloudData !== "object") return;
+  BACKUP_KEYS.forEach((key) => {
+    if (Object.prototype.hasOwnProperty.call(cloudData, key)) {
+      localStorage.setItem(key, String(cloudData[key]));
+    }
+  });
+}
+
+async function getSupabaseUser() {
+  if (!supabaseClient) return null;
+  const {
+    data: { session },
+    error,
+  } = await supabaseClient.auth.getSession();
+  if (error || !session) return null;
+  return session.user || null;
+}
+
+async function pullFromSupabase() {
+  const user = await getSupabaseUser();
+  if (!user) return false;
+
+  const { data, error } = await supabaseClient
+    .from("hub_state")
+    .select("data, updated_at")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Supabase pull error:", error);
+    return false;
+  }
+
+  if (data && data.data && Object.keys(data.data).length > 0) {
+    applyCloudStateToLocal(data.data);
+    return true;
+  }
+  return false;
+}
+
+async function pushToSupabase() {
+  const user = await getSupabaseUser();
+  if (!user || isSyncingCloud) return;
+
+  isSyncingCloud = true;
+  try {
+    const payload = collectCloudState();
+    const { error } = await supabaseClient
+      .from("hub_state")
+      .upsert(
+        {
+          user_id: user.id,
+          data: payload,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" }
+      );
+
+    if (error) console.error("Supabase push error:", error);
+  } finally {
+    isSyncingCloud = false;
+  }
+}
+
+function scheduleCloudPush(delayMs = 600) {
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(() => {
+    pushToSupabase();
+  }, delayMs);
+}
 
 function createEmptyBucket() {
   return { subjects: [], items: [] };
@@ -225,6 +318,7 @@ function getTree() {
 
 function saveTree(tree) {
   localStorage.setItem(STUDENT_TREE_KEY, JSON.stringify(tree));
+  scheduleCloudPush();
 }
 
 function getActiveSem(tree) {
@@ -253,6 +347,7 @@ function getStudentInfo() {
 
 function saveStudentInfo(info) {
   localStorage.setItem(STUDENT_INFO_KEY, JSON.stringify(info));
+  scheduleCloudPush();
 }
 
 function getCardStyle() {
@@ -294,6 +389,7 @@ function getFinanceRecords() {
 
 function saveFinanceRecords(records) {
   localStorage.setItem(FINANCE_KEY, JSON.stringify(records));
+  scheduleCloudPush();
 }
 
 function formatRM(val) {
@@ -319,6 +415,7 @@ function getAccounts() {
 
 function saveAccounts(list) {
   localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
+  scheduleCloudPush();
 }
 
 function closeAccountForm() {
@@ -400,21 +497,6 @@ async function deleteFileRecord(id) {
   } catch {}
 }
 
-async function hashText(text) {
-  const data = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function resetPasswordVisibility() {
-  if (!passwordInput || !togglePasswordBtn) return;
-  passwordInput.type = "password";
-  togglePasswordBtn.textContent = "Show";
-  togglePasswordBtn.setAttribute("aria-pressed", "false");
-}
-
 function showAuthError(msg) {
   if (!authError) return;
   authError.textContent = msg;
@@ -430,6 +512,7 @@ function applySidebarState() {
 function setSidebarHidden(hidden) {
   localStorage.setItem(SIDEBAR_KEY, String(hidden));
   applySidebarState();
+  scheduleCloudPush();
 }
 
 function formatBytes(bytes) {
@@ -509,33 +592,21 @@ async function renderStudentInfo() {
         loadedProfile = true;
       }
     }
-    if (!loadedProfile) {
-      sidebarAvatarEl.src = "PersonalHub-logo.jpg";
-    }
+    if (!loadedProfile) sidebarAvatarEl.src = DEFAULT_AVATAR_SRC;
   }
 
+  // Kad matrik dikunci secara kekal — tidak boleh diubah melalui UI atau storage
+  localStorage.removeItem(ID_CARD_KEY);
   if (currentIdCardUrl) {
     URL.revokeObjectURL(currentIdCardUrl);
     currentIdCardUrl = null;
   }
 
-  const cardId = localStorage.getItem(ID_CARD_KEY);
-  if (cardId && idCardImg && idCardPlaceholder) {
-    const rec = await getFileRecord(cardId);
-    if (rec?.blob) {
-      currentIdCardUrl = URL.createObjectURL(rec.blob);
-      idCardImg.src = currentIdCardUrl;
-      idCardImg.hidden = false;
-      idCardPlaceholder.hidden = true;
-      return;
-    }
-  }
-
   if (idCardImg) {
-    idCardImg.removeAttribute("src");
-    idCardImg.hidden = true;
+    idCardImg.src = LOCKED_ID_CARD_SRC;
+    idCardImg.hidden = false;
   }
-  if (idCardPlaceholder) idCardPlaceholder.hidden = false;
+  if (idCardPlaceholder) idCardPlaceholder.hidden = true;
 }
 
 function renderSidebarTree() {
@@ -574,7 +645,6 @@ function renderSidebarTree() {
       delSem.type = "button";
       delSem.className = "tiny-del";
       delSem.textContent = "×";
-      delSem.title = "Delete semester";
       delSem.addEventListener("click", () => {
         if (!confirm(`Delete ${sem.name}?`)) return;
         const latest = getTree();
@@ -616,7 +686,6 @@ function renderSidebarTree() {
       chev.type = "button";
       chev.className = "chevron-btn sm";
       chev.textContent = expanded ? "▾" : "▸";
-      chev.title = "View/Unview Subject";
       chev.addEventListener("click", () => toggleCatExpanded(sem.id, cat));
 
       catRow.append(catBtn, chev);
@@ -647,7 +716,6 @@ function renderSidebarTree() {
           delSubj.type = "button";
           delSubj.className = "tiny-del";
           delSubj.textContent = "×";
-          delSubj.title = "Delete Subject";
           delSubj.addEventListener("click", () => {
             if (!confirm(`Delete subject "${subj}" along with all its records?`)) return;
             const latest = getTree();
@@ -779,7 +847,7 @@ function renderSubjectDetail() {
       dlLink.addEventListener("click", async (e) => {
         e.preventDefault();
         const rec = await getFileRecord(item.file.id);
-        if (!rec || !rec.blob) {
+        if (!rec?.blob) {
           alert("File not found in this browser's storage.");
           return;
         }
@@ -847,22 +915,17 @@ function renderStudentUI() {
   const showingOverview = activeSubject === null;
   if (subjectOverviewView) subjectOverviewView.hidden = !showingOverview;
   if (subjectDetailView) subjectDetailView.hidden = showingOverview;
-
-  if (showingOverview) {
-    renderSubjectOverview();
-  } else {
-    renderSubjectDetail();
-  }
+  if (showingOverview) renderSubjectOverview();
+  else renderSubjectDetail();
 }
 
-function renderStudentSection() {
+async function renderStudentSection() {
   renderSidebarTree();
-
   if (studentInfoView) studentInfoView.hidden = showStudentFolders;
   if (studentFoldersView) studentFoldersView.hidden = !showStudentFolders;
 
   if (!showStudentFolders) {
-    renderStudentInfo();
+    await renderStudentInfo();
   } else {
     const info = getStudentInfo();
     if (foldersProgramEl && info.program) foldersProgramEl.textContent = info.program;
@@ -884,9 +947,7 @@ function renderFinance() {
   if (financeBalanceEl) financeBalanceEl.textContent = formatRM(totalIncome - totalExpense);
 
   const filtered =
-    financeFilter === "all"
-      ? allRecords
-      : allRecords.filter((r) => r.type === financeFilter);
+    financeFilter === "all" ? allRecords : allRecords.filter((r) => r.type === financeFilter);
 
   if (financeCountEl) financeCountEl.textContent = `${filtered.length} Record`;
   if (!financeListEl) return;
@@ -932,7 +993,6 @@ function renderFinance() {
       if (financeCategory) financeCategory.value = rec.category;
       if (financeDate) financeDate.value = rec.date || "";
       if (financeNote) financeNote.value = rec.note || "";
-      financeForm?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
 
     const delBtn = document.createElement("button");
@@ -940,10 +1000,8 @@ function renderFinance() {
     delBtn.className = "btn-danger";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", () => {
-      if (!confirm("Padam rekod transaksi ini?")) return;
-      const updated = getFinanceRecords().filter((x) => x.id !== rec.id);
-      saveFinanceRecords(updated);
-      if (editingFinanceId === rec.id) closeFinanceForm();
+      if (!confirm("Delete this transaction?")) return;
+      saveFinanceRecords(getFinanceRecords().filter((x) => x.id !== rec.id));
       renderFinance();
     });
 
@@ -954,81 +1012,52 @@ function renderFinance() {
 }
 
 function renderAccounts() {
-  const q = (accountSearchInput?.value || "").trim().toLowerCase();
+  const query = (accountSearchInput?.value || "").trim().toLowerCase();
   const all = getAccounts();
-  const filtered = q
+  const list = query
     ? all.filter(
         (a) =>
-          (a.platform || "").toLowerCase().includes(q) ||
-          (a.username || "").toLowerCase().includes(q) ||
-          (a.note || "").toLowerCase().includes(q)
+          (a.platform || "").toLowerCase().includes(query) ||
+          (a.username || "").toLowerCase().includes(query)
       )
     : all;
 
-  if (accountCountEl) accountCountEl.textContent = `${filtered.length} Account`;
+  if (accountCountEl) accountCountEl.textContent = `${list.length} Account`;
   if (!accountListEl) return;
   accountListEl.innerHTML = "";
 
-  if (filtered.length === 0) {
-    accountListEl.innerHTML = `<p class="muted">Tiada akaun disimpan untuk carian ini.</p>`;
+  if (list.length === 0) {
+    accountListEl.innerHTML = `<p class="muted">No accounts saved.</p>`;
     return;
   }
 
-  filtered.forEach((acc) => {
-    const card = document.createElement("div");
-    card.className = "account-card";
+  list.forEach((acc) => {
+    const row = document.createElement("div");
+    row.className = "account-card";
 
-    const meta = document.createElement("div");
-    meta.className = "account-meta";
-
+    const info = document.createElement("div");
+    info.className = "account-meta";
     const title = document.createElement("div");
     title.className = "subject-card-title";
-    title.textContent = acc.platform;
+    title.textContent = `${acc.platform} · ${acc.username}`;
 
-    const user = document.createElement("div");
-    user.className = "subject-card-meta";
-    user.textContent = acc.username;
-
-    const secret = document.createElement("div");
-    secret.className = "account-secret";
-    const isShown = revealedAccountIds.has(acc.id);
-    secret.textContent = `Password: ${isShown ? acc.password : "••••••••"}`;
-
-    meta.append(title, user, secret);
-    if (acc.note) {
-      const note = document.createElement("div");
-      note.className = "subject-card-meta";
-      note.textContent = acc.note;
-      meta.appendChild(note);
-    }
+    const isRevealed = revealedAccountIds.has(acc.id);
+    const meta = document.createElement("div");
+    meta.className = "account-secret";
+    meta.textContent = `Password: ${isRevealed ? acc.password : "••••••••"}${acc.note ? ` · ${acc.note}` : ""}`;
+    info.append(title, meta);
 
     const actions = document.createElement("div");
     actions.className = "head-actions";
 
-    const showBtn = document.createElement("button");
-    showBtn.type = "button";
-    showBtn.className = "btn-edit";
-    showBtn.textContent = isShown ? "Hide" : "Show";
-    showBtn.addEventListener("click", () => {
+    const revealBtn = document.createElement("button");
+    revealBtn.type = "button";
+    revealBtn.className = "btn-outline btn-sm";
+    revealBtn.textContent = isRevealed ? "Hide" : "Show";
+    revealBtn.addEventListener("click", () => {
       if (revealedAccountIds.has(acc.id)) revealedAccountIds.delete(acc.id);
       else revealedAccountIds.add(acc.id);
       renderAccounts();
-    });
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn-outline btn-sm";
-    copyBtn.textContent = "Copy Pass";
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(acc.password || "");
-        copyBtn.textContent = "Copied";
-        setTimeout(() => {
-          copyBtn.textContent = "Copy Pass";
-        }, 1200);
-      } catch {
-        alert("Gagal menyalin kata laluan.");
-      }
     });
 
     const editBtn = document.createElement("button");
@@ -1044,7 +1073,6 @@ function renderAccounts() {
       if (accountUsername) accountUsername.value = acc.username;
       if (accountPassword) accountPassword.value = acc.password;
       if (accountNote) accountNote.value = acc.note || "";
-      accountForm?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
 
     const delBtn = document.createElement("button");
@@ -1052,66 +1080,38 @@ function renderAccounts() {
     delBtn.className = "btn-danger";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", () => {
-      if (!confirm(`Padam akaun "${acc.platform}"?`)) return;
-      revealedAccountIds.delete(acc.id);
+      if (!confirm(`Delete account "${acc.platform}"?`)) return;
       saveAccounts(getAccounts().filter((x) => x.id !== acc.id));
-      if (editingAccountId === acc.id) closeAccountForm();
       renderAccounts();
     });
 
-    actions.append(showBtn, copyBtn, editBtn, delBtn);
-    card.append(meta, actions);
-    accountListEl.appendChild(card);
+    actions.append(revealBtn, editBtn, delBtn);
+    row.append(info, actions);
+    accountListEl.appendChild(row);
   });
 }
 
-function updateUI() {
-  const isLoggedIn = sessionStorage.getItem(SESSION_KEY) === "true";
-
-  document.body.classList.toggle("is-dashboard", isLoggedIn);
-  if (loginScreen) loginScreen.hidden = isLoggedIn;
-  if (dashboardScreen) dashboardScreen.hidden = !isLoggedIn;
-
-  if (!isLoggedIn) {
-    const savedEmail = localStorage.getItem(EMAIL_KEY) || "";
-    const hasSavedAccount = Boolean(localStorage.getItem(HASH_KEY) && savedEmail);
-    const isSetupMode = !hasSavedAccount || forceSetupMode;
-
-    if (ownerEmail && savedEmail && !ownerEmail.value) ownerEmail.value = savedEmail;
-
-    if (confirmPasswordGroup && confirmPasswordInput) {
-      confirmPasswordGroup.hidden = !isSetupMode;
-      confirmPasswordInput.required = isSetupMode;
-      if (!isSetupMode) confirmPasswordInput.value = "";
-    }
-
-    if (authSubtitle) {
-      authSubtitle.textContent = !hasSavedAccount
-        ? "First time — create your email & password"
-        : forceSetupMode
-          ? "Update your saved email & password"
-          : "MAZ SDN BHD";
-    }
-
-    if (authBtn) authBtn.textContent = isSetupMode ? "Save Email & Password" : "Login";
-
-    if (toggleSetupBtn) {
-      toggleSetupBtn.hidden = !hasSavedAccount;
-      toggleSetupBtn.textContent = forceSetupMode ? "Back to Login" : "Change Email / Password";
-    }
-    return;
-  }
-
+async function refreshAllViewsAfterSync() {
   applySidebarState();
-  renderStudentSection();
+  await renderStudentSection();
   renderFinance();
   renderAccounts();
 }
 
-if (profileTriggerBtn) {
-  profileTriggerBtn.addEventListener("click", goToStudentProfile);
+async function showDashboardWithCloudSync() {
+  if (loginScreen) loginScreen.hidden = true;
+  if (dashboardScreen) dashboardScreen.hidden = false;
+  document.body.classList.add("is-dashboard");
+  localStorage.setItem(SESSION_KEY, "true");
+
+  const hadCloudData = await pullFromSupabase();
+  if (!hadCloudData) {
+    await pushToSupabase();
+  }
+  await refreshAllViewsAfterSync();
 }
 
+/* Events */
 if (togglePasswordBtn && passwordInput) {
   togglePasswordBtn.addEventListener("click", () => {
     const isHidden = passwordInput.type === "password";
@@ -1121,150 +1121,56 @@ if (togglePasswordBtn && passwordInput) {
   });
 }
 
-if (toggleSetupBtn) {
-  toggleSetupBtn.addEventListener("click", () => {
-    forceSetupMode = !forceSetupMode;
-    if (authError) authError.hidden = true;
-    updateUI();
-  });
-}
-
 if (authForm) {
   authForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (authError) authError.hidden = true;
 
-    const emailVal = ownerEmail ? ownerEmail.value.trim().toLowerCase() : "";
-    const passVal = passwordInput ? passwordInput.value : "";
-    const savedEmail = localStorage.getItem(EMAIL_KEY) || "";
-    const savedHash = localStorage.getItem(HASH_KEY) || "";
-    const hasSavedAccount = Boolean(savedEmail && savedHash);
-    const isSetupMode = !hasSavedAccount || forceSetupMode;
+    const email = (ownerEmail?.value || "").trim();
+    const password = passwordInput?.value || "";
 
-    if (!emailVal || !emailVal.includes("@")) {
-      showAuthError("Please enter a valid email address.");
-      return;
-    }
-    if (passVal.length < 4) {
-      showAuthError("Password must be at least 4 characters.");
+    if (!supabaseClient) {
+      showAuthError("Supabase SDK gagal dimuatkan. Semak sambungan internet.");
       return;
     }
 
-    const inputHash = await hashText(passVal);
+    if (authBtn) {
+      authBtn.disabled = true;
+      authBtn.textContent = "Logging in...";
+    }
 
-    if (isSetupMode) {
-      const confirmVal = confirmPasswordInput ? confirmPasswordInput.value : "";
-      if (passVal !== confirmVal) {
-        showAuthError("Passwords do not match.");
+    try {
+      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) {
+        showAuthError(error.message || "E-mel atau kata laluan tidak sah.");
         return;
       }
-      localStorage.setItem(EMAIL_KEY, emailVal);
-      localStorage.setItem(HASH_KEY, inputHash);
-      sessionStorage.setItem(SESSION_KEY, "true");
-      forceSetupMode = false;
-      showStudentFolders = false;
-      passwordInput.value = "";
-      if (confirmPasswordInput) confirmPasswordInput.value = "";
-      resetPasswordVisibility();
-      updateUI();
-      return;
+      localStorage.setItem(EMAIL_KEY, email);
+      await showDashboardWithCloudSync();
+    } catch (err) {
+      showAuthError(err?.message || "Ralat tidak dijangka semasa login.");
+    } finally {
+      if (authBtn) {
+        authBtn.disabled = false;
+        authBtn.textContent = "Login";
+      }
     }
-
-    if (emailVal === savedEmail && inputHash === savedHash) {
-      sessionStorage.setItem(SESSION_KEY, "true");
-      showStudentFolders = false;
-      passwordInput.value = "";
-      resetPasswordVisibility();
-      updateUI();
-    } else {
-      showAuthError("Incorrect email or password. Please try again.");
-    }
-  });
-}
-
-if (resetPassBtn) {
-  resetPassBtn.addEventListener("click", () => {
-    if (!confirm("Reset email & password yang disimpan pada pelayar ini?")) return;
-    localStorage.removeItem(EMAIL_KEY);
-    localStorage.removeItem(HASH_KEY);
-    sessionStorage.removeItem(SESSION_KEY);
-    forceSetupMode = false;
-    if (authError) authError.hidden = true;
-    if (ownerEmail) ownerEmail.value = "";
-    if (passwordInput) passwordInput.value = "";
-    if (confirmPasswordInput) confirmPasswordInput.value = "";
-    resetPasswordVisibility();
-    updateUI();
   });
 }
 
 if (logoutBtn) {
-  logoutBtn.addEventListener("click", () => {
-    sessionStorage.removeItem(SESSION_KEY);
-    showStudentFolders = false;
-    activeSubject = null;
-    closeItemForm();
-    closeFinanceForm();
-    closeAccountForm();
-    if (authError) authError.hidden = true;
-    resetPasswordVisibility();
-    updateUI();
-  });
-}
-
-if (exportBackupBtn) {
-  exportBackupBtn.addEventListener("click", () => {
-    const payload = buildBackupPayload();
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const stamp = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `personal-hub-backup-${stamp}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-}
-
-if (importBackupBtn && importBackupInput) {
-  importBackupBtn.addEventListener("click", () => importBackupInput.click());
-
-  importBackupInput.addEventListener("change", async () => {
-    const file = importBackupInput.files?.[0];
-    importBackupInput.value = "";
-    if (!file) return;
-
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const data = parsed?.data && typeof parsed.data === "object" ? parsed.data : null;
-      if (!data) {
-        alert("Format fail backup tidak sah.");
-        return;
-      }
-
-      if (!confirm("Import backup akan menimpa data semasa dalam pelayar ini. Teruskan?")) {
-        return;
-      }
-
-      BACKUP_KEYS.forEach((key) => {
-        if (Object.prototype.hasOwnProperty.call(data, key)) {
-          localStorage.setItem(key, String(data[key]));
-        }
-      });
-
-      alert("Backup berjaya diimport. Halaman akan dimuat semula.");
-      location.reload();
-    } catch {
-      alert("Gagal membaca fail JSON.");
-    }
+  logoutBtn.addEventListener("click", async () => {
+    if (supabaseClient) await supabaseClient.auth.signOut();
+    localStorage.removeItem(SESSION_KEY);
+    document.body.classList.remove("is-dashboard");
+    if (dashboardScreen) dashboardScreen.hidden = true;
+    if (loginScreen) loginScreen.hidden = false;
   });
 }
 
 if (toggleSidebarBtn) toggleSidebarBtn.addEventListener("click", () => setSidebarHidden(true));
 if (reopenSidebarBtn) reopenSidebarBtn.addEventListener("click", () => setSidebarHidden(false));
+if (profileTriggerBtn) profileTriggerBtn.addEventListener("click", goToStudentProfile);
 
 if (studentCollapseBtn) {
   studentCollapseBtn.addEventListener("click", () => {
@@ -1275,132 +1181,105 @@ if (studentCollapseBtn) {
 
 navButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
-    const target = btn.dataset.tab;
+    const tab = btn.dataset.tab;
     navButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
     Object.entries(tabPanels).forEach(([key, panel]) => {
-      if (panel) panel.hidden = key !== target;
+      if (panel) panel.hidden = key !== tab;
     });
-    if (target === "student") {
+    if (tab === "student") {
       showStudentFolders = false;
       activeSubject = null;
-      closeItemForm();
-      closeFinanceForm();
-      closeAccountForm();
       renderStudentSection();
-    } else if (target === "finance") {
-      closeItemForm();
-      closeAccountForm();
+    } else if (tab === "finance") {
       renderFinance();
-    } else if (target === "accounts") {
-      closeItemForm();
-      closeFinanceForm();
+    } else if (tab === "accounts") {
       renderAccounts();
-    } else {
-      closeItemForm();
-      closeFinanceForm();
-      closeAccountForm();
     }
   });
 });
 
+if (addSemBtn) {
+  addSemBtn.addEventListener("click", () => {
+    const tree = getTree();
+    const nextNum = tree.semesters.length + 1;
+    const name = prompt("Semester Name:", `Sem ${nextNum}`);
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    const newSem = {
+      id: `sem-${Date.now()}`,
+      name: clean,
+      note: createEmptyBucket(),
+      assignment: createEmptyBucket(),
+    };
+    tree.semesters.push(newSem);
+    saveTree(tree);
+    activeSemId = newSem.id;
+    activeSubject = null;
+    studentTreeOpen = true;
+    showStudentFolders = true;
+    renderStudentSection();
+  });
+}
+
 if (editInfoBtn && studentInfoForm) {
   editInfoBtn.addEventListener("click", () => {
     const info = getStudentInfo();
-    const style = getCardStyle();
-
     INFO_FIELDS.forEach((key) => {
-      const inp = document.getElementById(`input-${key}`);
-      if (inp) inp.value = info[key] || "";
+      const el = document.getElementById(`input-${key}`);
+      if (el) el.value = info[key] || "";
     });
-
-    pendingRemoveCard = false;
-    pendingRemoveProfile = false;
-    clearPreviewCardUrl();
-    if (idCardInput) idCardInput.value = "";
-    if (profilePhotoInput) profilePhotoInput.value = "";
+    const style = getCardStyle();
     if (cardWidthInput) cardWidthInput.value = style.width;
     if (cardHeightInput) cardHeightInput.value = style.height;
     if (cardFitSelect) cardFitSelect.value = style.fit;
-
+    pendingRemoveCard = false;
+    pendingRemoveProfile = false;
     studentInfoForm.hidden = false;
-    studentInfoForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
 }
 
-function syncCardPreviewFromForm() {
-  const style = {
-    width: Math.min(460, Math.max(140, Number(cardWidthInput?.value) || 230)),
-    height: Math.min(620, Math.max(180, Number(cardHeightInput?.value) || 340)),
-    fit: cardFitSelect?.value === "cover" ? "cover" : "contain",
-  };
-  applyCardStyle(style);
-}
-
-if (cardWidthInput) cardWidthInput.addEventListener("input", syncCardPreviewFromForm);
-if (cardHeightInput) cardHeightInput.addEventListener("input", syncCardPreviewFromForm);
-if (cardFitSelect) cardFitSelect.addEventListener("change", syncCardPreviewFromForm);
-
-if (profilePhotoInput) {
-  profilePhotoInput.addEventListener("change", () => {
-    if (profilePhotoInput.files?.[0]) pendingRemoveProfile = false;
-  });
-}
-
-if (removeProfilePhotoBtn) {
-  removeProfilePhotoBtn.addEventListener("click", () => {
-    pendingRemoveProfile = true;
-    if (profilePhotoInput) profilePhotoInput.value = "";
+if (cancelInfoBtn && studentInfoForm) {
+  cancelInfoBtn.addEventListener("click", () => {
+    clearPreviewCardUrl();
+    pendingRemoveCard = false;
+    pendingRemoveProfile = false;
+    studentInfoForm.hidden = true;
+    renderStudentInfo();
   });
 }
 
 if (idCardInput) {
   idCardInput.addEventListener("change", () => {
-    const file = idCardInput.files?.[0];
     clearPreviewCardUrl();
-    if (!file) return;
+    idCardInput.value = "";
     pendingRemoveCard = false;
-    previewCardUrl = URL.createObjectURL(file);
-    if (idCardImg && idCardPlaceholder) {
-      idCardImg.src = previewCardUrl;
-      idCardImg.hidden = false;
-      idCardPlaceholder.hidden = true;
-    }
+    renderStudentInfo();
   });
 }
 
 if (removeCardBtn) {
   removeCardBtn.addEventListener("click", () => {
-    pendingRemoveCard = true;
     clearPreviewCardUrl();
     if (idCardInput) idCardInput.value = "";
-    if (idCardImg) {
-      idCardImg.removeAttribute("src");
-      idCardImg.hidden = true;
-    }
-    if (idCardPlaceholder) idCardPlaceholder.hidden = false;
+    pendingRemoveCard = false;
+    renderStudentInfo();
   });
 }
 
-if (cancelInfoBtn && studentInfoForm) {
-  cancelInfoBtn.addEventListener("click", async () => {
-    pendingRemoveCard = false;
-    pendingRemoveProfile = false;
-    clearPreviewCardUrl();
-    if (idCardInput) idCardInput.value = "";
+if (removeProfilePhotoBtn) {
+  removeProfilePhotoBtn.addEventListener("click", () => {
     if (profilePhotoInput) profilePhotoInput.value = "";
-    studentInfoForm.hidden = true;
-    await renderStudentInfo();
+    pendingRemoveProfile = true;
   });
 }
 
 if (studentInfoForm) {
   studentInfoForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-
-    const info = getStudentInfo();
+    const info = {};
     INFO_FIELDS.forEach((key) => {
-      const inp = document.getElementById(`input-${key}`);
-      if (inp) info[key] = inp.value.trim();
+      const el = document.getElementById(`input-${key}`);
+      info[key] = (el?.value || "").trim();
     });
     saveStudentInfo(info);
 
@@ -1411,92 +1290,44 @@ if (studentInfoForm) {
     };
     localStorage.setItem(CARD_STYLE_KEY, JSON.stringify(style));
 
-    const selectedProfile = profilePhotoInput?.files?.[0] || null;
-    const oldProfileId = localStorage.getItem(PROFILE_PHOTO_KEY);
-    if (selectedProfile) {
-      if (oldProfileId) await deleteFileRecord(oldProfileId);
-      const meta = await putFileRecord(selectedProfile);
-      localStorage.setItem(PROFILE_PHOTO_KEY, meta.id);
-    } else if (pendingRemoveProfile && oldProfileId) {
-      await deleteFileRecord(oldProfileId);
+    if (pendingRemoveProfile) {
+      const oldId = localStorage.getItem(PROFILE_PHOTO_KEY);
+      if (oldId) await deleteFileRecord(oldId);
       localStorage.removeItem(PROFILE_PHOTO_KEY);
+    } else if (profilePhotoInput?.files?.[0]) {
+      const oldId = localStorage.getItem(PROFILE_PHOTO_KEY);
+      if (oldId) await deleteFileRecord(oldId);
+      const saved = await putFileRecord(profilePhotoInput.files[0]);
+      localStorage.setItem(PROFILE_PHOTO_KEY, saved.id);
     }
 
-    const selectedCard = idCardInput?.files?.[0] || null;
-    const oldCardId = localStorage.getItem(ID_CARD_KEY);
+    // Kad matrik kekal terkunci; abaikan sebarang cubaan ubah atau buang
+    localStorage.removeItem(ID_CARD_KEY);
+    if (idCardInput) idCardInput.value = "";
 
-    if (selectedCard) {
-      if (oldCardId) await deleteFileRecord(oldCardId);
-      const meta = await putFileRecord(selectedCard);
-      localStorage.setItem(ID_CARD_KEY, meta.id);
-    } else if (pendingRemoveCard && oldCardId) {
-      await deleteFileRecord(oldCardId);
-      localStorage.removeItem(ID_CARD_KEY);
-    }
-
+    scheduleCloudPush(100);
+    clearPreviewCardUrl();
     pendingRemoveCard = false;
     pendingRemoveProfile = false;
-    clearPreviewCardUrl();
-    if (idCardInput) idCardInput.value = "";
-    if (profilePhotoInput) profilePhotoInput.value = "";
     studentInfoForm.hidden = true;
     await renderStudentInfo();
-  });
-}
-
-if (openFoldersBtn) {
-  openFoldersBtn.addEventListener("click", () => {
-    showStudentFolders = true;
-    activeSubject = null;
-    closeItemForm();
-    renderStudentSection();
-  });
-}
-
-if (backToInfoBtn) {
-  backToInfoBtn.addEventListener("click", goToStudentProfile);
-}
-
-if (addSemBtn) {
-  addSemBtn.addEventListener("click", () => {
-    const tree = getTree();
-    const nextNum = tree.semesters.length + 1;
-    const raw = prompt("Nama Semester baru:", `Sem ${nextNum}`);
-    const name = raw ? raw.trim() : "";
-    if (!name) return;
-
-    const id = `sem-${Date.now()}`;
-    tree.semesters.push({
-      id,
-      name,
-      note: createEmptyBucket(),
-      assignment: createEmptyBucket(),
-    });
-    saveTree(tree);
-    activeSemId = id;
-    activeSubject = null;
-    showStudentFolders = true;
-    renderStudentSection();
   });
 }
 
 if (subjectForm) {
   subjectForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const name = subjectNameInput.value.trim();
+    const name = (subjectNameInput?.value || "").trim();
     if (!name) return;
-
     const tree = getTree();
     const sem = getActiveSem(tree);
     const bucket = sem[activeCategory];
-
     if (!bucket.subjects.some((s) => s.toLowerCase() === name.toLowerCase())) {
       bucket.subjects.push(name);
       saveTree(tree);
     }
-
-    subjectNameInput.value = "";
-    renderStudentUI();
+    subjectForm.reset();
+    renderStudentSection();
   });
 }
 
@@ -1508,54 +1339,40 @@ if (backToSubjectsBtn) {
   });
 }
 
-if (toggleItemFormBtn) {
-  toggleItemFormBtn.addEventListener("click", () => {
-    if (itemForm.hidden) openItemForm(false);
-    else closeItemForm();
-  });
-}
-
+if (toggleItemFormBtn) toggleItemFormBtn.addEventListener("click", () => openItemForm(false));
 if (cancelEditBtn) cancelEditBtn.addEventListener("click", closeItemForm);
 
 if (itemForm) {
   itemForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!activeSubject) return;
+    const title = (itemTitle?.value || "").trim();
+    const date = itemDate?.value || new Date().toISOString().slice(0, 10);
+    const body = (itemBody?.value || "").trim();
+    if (!title || !body || !activeSubject) return;
 
     const tree = getTree();
     const sem = getActiveSem(tree);
     const bucket = sem[activeCategory];
-
     const selectedFile = itemFile?.files?.[0] || null;
-    let fileMeta = null;
 
     if (editingItemId) {
-      const existing = bucket.items.find((x) => x.id === editingItemId);
-      fileMeta = existing?.file || null;
-      if (selectedFile) {
-        if (fileMeta?.id) await deleteFileRecord(fileMeta.id);
-        fileMeta = await putFileRecord(selectedFile);
+      const idx = bucket.items.findIndex((x) => x.id === editingItemId);
+      if (idx !== -1) {
+        let fileMeta = bucket.items[idx].file || null;
+        if (selectedFile) {
+          if (fileMeta?.id) await deleteFileRecord(fileMeta.id);
+          fileMeta = await putFileRecord(selectedFile);
+        }
+        bucket.items[idx] = { ...bucket.items[idx], title, date, body, file: fileMeta };
       }
-
-      bucket.items = bucket.items.map((x) =>
-        x.id === editingItemId
-          ? {
-              ...x,
-              date: itemDate.value,
-              title: itemTitle.value.trim(),
-              body: itemBody.value.trim(),
-              file: fileMeta,
-            }
-          : x
-      );
     } else {
-      if (selectedFile) fileMeta = await putFileRecord(selectedFile);
+      const fileMeta = selectedFile ? await putFileRecord(selectedFile) : null;
       bucket.items.unshift({
-        id: Date.now(),
+        id: `item_${Date.now()}`,
         subject: activeSubject,
-        date: itemDate.value,
-        title: itemTitle.value.trim(),
-        body: itemBody.value.trim(),
+        title,
+        date,
+        body,
         file: fileMeta,
       });
     }
@@ -1568,10 +1385,6 @@ if (itemForm) {
 
 if (toggleFinanceFormBtn && financeForm) {
   toggleFinanceFormBtn.addEventListener("click", () => {
-    if (!financeForm.hidden) {
-      closeFinanceForm();
-      return;
-    }
     editingFinanceId = null;
     financeForm.reset();
     if (financeDate) financeDate.value = new Date().toISOString().slice(0, 10);
@@ -1585,7 +1398,7 @@ if (cancelFinanceBtn) cancelFinanceBtn.addEventListener("click", closeFinanceFor
 
 financeFilterButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
-    financeFilter = btn.dataset.financeFilter;
+    financeFilter = btn.dataset.financeFilter || "all";
     financeFilterButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
     renderFinance();
   });
@@ -1594,27 +1407,21 @@ financeFilterButtons.forEach((btn) => {
 if (financeForm) {
   financeForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const amountNum = Number(financeAmount?.value);
-    if (!amountNum || amountNum <= 0) return;
+    const type = financeType?.value === "income" ? "income" : "expense";
+    const amount = Number(financeAmount?.value || 0);
+    const category = (financeCategory?.value || "").trim();
+    const date = financeDate?.value || new Date().toISOString().slice(0, 10);
+    const note = (financeNote?.value || "").trim();
+    if (!amount || !category) return;
 
-    const records = getFinanceRecords();
-    const payload = {
-      type: financeType?.value === "income" ? "income" : "expense",
-      amount: amountNum,
-      category: financeCategory?.value.trim() || "General",
-      date: financeDate?.value || new Date().toISOString().slice(0, 10),
-      note: financeNote?.value.trim() || "",
-    };
-
+    const list = getFinanceRecords();
     if (editingFinanceId) {
-      saveFinanceRecords(
-        records.map((r) => (r.id === editingFinanceId ? { ...r, ...payload } : r))
-      );
+      const idx = list.findIndex((x) => x.id === editingFinanceId);
+      if (idx !== -1) list[idx] = { ...list[idx], type, amount, category, date, note };
     } else {
-      records.unshift({ id: Date.now(), ...payload });
-      saveFinanceRecords(records);
+      list.unshift({ id: `fin_${Date.now()}`, type, amount, category, date, note });
     }
-
+    saveFinanceRecords(list);
     closeFinanceForm();
     renderFinance();
   });
@@ -1622,14 +1429,8 @@ if (financeForm) {
 
 if (toggleAccountFormBtn && accountForm) {
   toggleAccountFormBtn.addEventListener("click", () => {
-    if (!accountForm.hidden) {
-      closeAccountForm();
-      return;
-    }
     editingAccountId = null;
     accountForm.reset();
-    if (accountPassword) accountPassword.type = "password";
-    if (toggleAccountPassBtn) toggleAccountPassBtn.textContent = "Show";
     if (accountFormTitle) accountFormTitle.textContent = "Add Account";
     if (accountSubmitBtn) accountSubmitBtn.textContent = "Save Account";
     accountForm.hidden = false;
@@ -1646,30 +1447,78 @@ if (toggleAccountPassBtn && accountPassword) {
   });
 }
 
-if (accountSearchInput) accountSearchInput.addEventListener("input", renderAccounts);
-
 if (accountForm) {
   accountForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    const platform = (accountPlatform?.value || "").trim();
+    const username = (accountUsername?.value || "").trim();
+    const password = accountPassword?.value || "";
+    const note = (accountNote?.value || "").trim();
+    if (!platform || !username || !password) return;
+
     const list = getAccounts();
-    const payload = {
-      platform: accountPlatform?.value.trim() || "",
-      username: accountUsername?.value.trim() || "",
-      password: accountPassword?.value || "",
-      note: accountNote?.value.trim() || "",
-    };
-    if (!payload.platform || !payload.username || !payload.password) return;
-
     if (editingAccountId) {
-      saveAccounts(list.map((a) => (a.id === editingAccountId ? { ...a, ...payload } : a)));
+      const idx = list.findIndex((x) => x.id === editingAccountId);
+      if (idx !== -1) list[idx] = { ...list[idx], platform, username, password, note };
     } else {
-      list.unshift({ id: Date.now(), ...payload });
-      saveAccounts(list);
+      list.unshift({ id: `acc_${Date.now()}`, platform, username, password, note });
     }
-
+    saveAccounts(list);
     closeAccountForm();
     renderAccounts();
   });
 }
 
-updateUI();
+if (accountSearchInput) accountSearchInput.addEventListener("input", renderAccounts);
+
+if (exportBackupBtn) {
+  exportBackupBtn.addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(buildBackupPayload(), null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `personal-hub-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
+if (importBackupBtn && importBackupInput) {
+  importBackupBtn.addEventListener("click", () => importBackupInput.click());
+  importBackupInput.addEventListener("change", async () => {
+    const file = importBackupInput.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const payload = parsed?.data && typeof parsed.data === "object" ? parsed.data : parsed;
+      BACKUP_KEYS.forEach((key) => {
+        if (Object.prototype.hasOwnProperty.call(payload, key)) {
+          localStorage.setItem(key, String(payload[key]));
+        }
+      });
+      await pushToSupabase();
+      await refreshAllViewsAfterSync();
+      alert("Import JSON berjaya dan disegerakkan ke Supabase.");
+    } catch {
+      alert("Fail JSON tidak sah.");
+    } finally {
+      importBackupInput.value = "";
+    }
+  });
+}
+
+window.addEventListener("DOMContentLoaded", async () => {
+  const savedEmail = localStorage.getItem(EMAIL_KEY);
+  if (savedEmail && ownerEmail) ownerEmail.value = savedEmail;
+
+  const user = await getSupabaseUser();
+  if (user) {
+    await showDashboardWithCloudSync();
+  } else {
+    document.body.classList.remove("is-dashboard");
+    if (dashboardScreen) dashboardScreen.hidden = true;
+    if (loginScreen) loginScreen.hidden = false;
+  }
+});
