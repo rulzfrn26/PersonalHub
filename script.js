@@ -11,6 +11,7 @@ const FINANCE_KEY = "hp_finance_records_v1";
 const ACCOUNTS_KEY = "hp_accounts_v1";
 
 const LOCKED_ID_CARD_SRC = "MatricCard.jpg";
+const LOCKED_PROFILE_PHOTO_SRC = "locked-profile-photo.jpg";
 const DEFAULT_AVATAR_SRC = "avatar.jpg"; // Tukar ke "PersonalHub-logo.jpg" jika tidak guna fail avatar.jpg
 
 const DB_NAME = "PersonalHubFilesDB";
