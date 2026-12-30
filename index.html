@@ -33,6 +33,7 @@
               id="password-input"
               type="password"
               placeholder="Enter your password"
+              autocomplete="current-password"
               minlength="4"
               required
             />
@@ -108,12 +109,6 @@
         <button type="button" class="nav-btn" data-tab="accounts">Accounts &amp; Passwords</button>
       </nav>
 
-      <div class="backup-actions">
-        <button id="export-backup-btn" type="button" class="btn-outline btn-sm">Export JSON</button>
-        <button id="import-backup-btn" type="button" class="btn-outline btn-sm">Import JSON</button>
-        <input id="import-backup-input" type="file" accept=".json,application/json" hidden />
-      </div>
-
       <button id="logout-btn" type="button" class="btn-logout">Log Out</button>
     </aside>
 
@@ -156,11 +151,7 @@
           <section class="info-sheet">
             <div class="id-card-panel">
               <div id="id-card-preview" class="id-card-box">
-                <img id="id-card-img" alt="Student ID / Matrik Card" hidden />
-                <div id="id-card-placeholder" class="id-card-placeholder">
-                  <strong>GAMBAR</strong>
-                  <span>STUDENT ID / MATRIK CARD</span>
-                </div>
+                <img id="id-card-img" src="MatricCard.jpg" alt="Student ID / Matrik Card" />
               </div>
             </div>
 
@@ -190,31 +181,6 @@
                 <button id="remove-profile-photo-btn" type="button" class="btn-danger btn-sm">
                   Buang Gambar Profil
                 </button>
-              </div>
-            </div>
-
-            <div class="file-row">
-              <label for="id-card-input" class="file-label">Upload Matrik Card (pilihan)</label>
-              <input id="id-card-input" type="file" accept="image/*" />
-              <div class="card-size-grid">
-                <label class="size-field">
-                  <span>Lebar Kad (px)</span>
-                  <input id="card-width-input" type="number" min="140" max="460" step="10" value="230" />
-                </label>
-                <label class="size-field">
-                  <span>Tinggi Kad (px)</span>
-                  <input id="card-height-input" type="number" min="180" max="620" step="10" value="340" />
-                </label>
-                <label class="size-field">
-                  <span>Paparan Gambar</span>
-                  <select id="card-fit-select">
-                    <option value="contain">Muat Penuh (Contain)</option>
-                    <option value="cover">Penuhi Bingkai (Cover)</option>
-                  </select>
-                </label>
-              </div>
-              <div class="card-form-actions">
-                <button id="remove-card-btn" type="button" class="btn-danger btn-sm">Buang Gambar Kad</button>
               </div>
             </div>
 
@@ -437,6 +403,7 @@
     </section>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="script.js"></script>
 </body>
 </html>
